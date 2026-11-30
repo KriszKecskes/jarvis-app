@@ -84,6 +84,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          # v1: a whisper.cpp hordozható buildje (GGML_NATIVE=OFF); a régi gyorsítótár a futtató CPU-jára fordított
+          # változatot tartalmazza, amit a windows-stage.ps1 elutasít
+          prefix-key: v1-rust
           cache-directories: C:\jt
 
       - name: MSVC-környezet (cl, link a PATH-on)
