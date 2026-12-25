@@ -72,7 +72,7 @@ jobs:
     env:
       CARGO_TARGET_DIR: C:\jt            # rövid útvonal: a whisper.cpp shader-építése különben átlépi a 260 karaktert
       CMAKE_GENERATOR: Ninja
-      VULKAN_VERSION: 1.3.296.0
+      VULKAN_VERSION: 1.4.313.0
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,7 +86,7 @@ jobs:
         with:
           # v1: a whisper.cpp hordozható buildje (GGML_NATIVE=OFF); a régi gyorsítótár a futtató CPU-jára fordított
           # változatot tartalmazza, amit a windows-stage.ps1 elutasít
-          prefix-key: v1-rust
+          prefix-key: v2-rust
           cache-directories: C:\jt
 
       - name: MSVC-környezet (cl, link a PATH-on)
@@ -98,7 +98,7 @@ jobs:
           $dir = "C:\VulkanSDK\$env:VULKAN_VERSION"
           if (-not (Test-Path $dir)) {
             $exe = Join-Path $env:RUNNER_TEMP 'vulkan-sdk.exe'
-            Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/VulkanSDK-$env:VULKAN_VERSION-Installer.exe" -OutFile $exe
+            Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe" -OutFile $exe
             $p = Start-Process $exe -ArgumentList '--accept-licenses', '--default-answer', '--confirm-command', 'install' -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "A Vulkan SDK telepítése nem sikerült ($($p.ExitCode))" }
           }
