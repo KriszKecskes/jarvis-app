@@ -175,7 +175,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.macos == 'true'
     # Apple Silicon (arm64) futtató: ugyanaz a scripts/release.sh, mint kézzel; a hang-sidecar Metallal épül.
-    # Intel Mac nem készül; a csomag aláíratlan (Gatekeeper), csak az updater-aláírása van meg.
+    # Intel Mac nem készül; a csomag saját tanúsítvánnyal aláírt, nem hitelesített (Gatekeeper), az updater-aláírás külön.
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -208,6 +208,9 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # állandó kódaláírás: az engedélyek (mikrofon stb.) frissítéskor megmaradnak (docs/RELEASE.md)
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
           umask 077
           printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" > "$RUNNER_TEMP/jarvis.key"
