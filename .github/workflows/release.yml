@@ -312,6 +312,9 @@ jobs:
           ref: ${{ env.SOURCE_REF }}
           token: ${{ secrets.SOURCE_TOKEN }}
 
+      - name: Rendszercsomagok (az opus fordításához)
+        run: apt-get update -qq && apt-get install -y -qq cmake >/dev/null
+
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: server-trixie
