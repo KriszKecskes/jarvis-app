@@ -18,6 +18,10 @@ on:
         description: "Csak a Flatpak-tároló épül (a Windows/macOS/Android TV kimarad, a GitHub-kiadás nem készül)"
         type: boolean
         default: false
+      only_server:
+        description: "Csak a Linuxos szerverprogram épül (próbához; a többi platform és a Flatpak kimarad)"
+        type: boolean
+        default: false
       publish:
         description: "Kiadás közzététele (különben csak épít, és a csomag letölthető artifactként)"
         type: boolean
@@ -44,15 +48,19 @@ jobs:
       windows: ${{ steps.p.outputs.windows }}
       macos: ${{ steps.p.outputs.macos }}
       android: ${{ steps.p.outputs.android }}
+      server: ${{ steps.p.outputs.server }}
     steps:
       - id: p
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for k in windows macos android; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.only_flatpak }}" = "true" ]; then
+          for k in windows macos android server; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.only_server }}" = "true" ]; then
             for k in windows macos android; do echo "$k=false" >> "$GITHUB_OUTPUT"; done
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.only_flatpak }}" = "true" ]; then
+            for k in windows macos android server; do echo "$k=false" >> "$GITHUB_OUTPUT"; done
             exit 0
           fi
           [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.publish }}" = "true" ] || exit 0
@@ -62,6 +70,7 @@ jobs:
           has "Jarvis_${V}_windows-x86_64.exe"         && echo "windows=false" >> "$GITHUB_OUTPUT"
           has "Jarvis_${V}_darwin-aarch64.app.tar.gz"  && echo "macos=false"   >> "$GITHUB_OUTPUT"
           has "Jarvis_${V}_android-tv.apk"             && echo "android=false" >> "$GITHUB_OUTPUT"
+          has "Jarvis_${V}_server-linux-x86_64.gz"     && echo "server=false"  >> "$GITHUB_OUTPUT"
           echo "Már kint van:"; printf '%s\n' "$ASSETS"
 
   windows:
@@ -285,12 +294,72 @@ jobs:
           path: dist/release/${{ env.VERSION }}/*
           if-no-files-found: error
 
+  server:
+    # A fej nélküli Linuxos szerver (`jarvis-rs serve`) Debian 13-ra, az updater kulcsával (minisign) aláírva; a szerveren a
+    # jarvis-rs `scripts/server/jarvis-update.sh` tölti le és ellenőrzi. A latest.json-t nem érinti.
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    container: rust:trixie
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: server-trixie
+
+      - name: Verzió ellenőrzése (a tag és a Cargo.toml egyezzen)
+        run: |
+          VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [ "${{ github.event_name }}" = "push" ] && [ "v$VERSION" != "${{ github.ref_name }}" ]; then
+            echo "A tag (${{ github.ref_name }}) nem egyezik a Cargo.toml verziójával (v$VERSION)." >&2
+            exit 1
+          fi
+
+      - name: Szerverprogram
+        env:
+          RUSTFLAGS: -A warnings   # a napló nyilvános: figyelmeztetés ne írjon ki forrásrészletet
+        run: cargo build -q --release --locked -p jarvis-cli
+
+      - name: tauri-cli (az aláíráshoz)
+        run: cargo install tauri-cli --version '^2' --locked -q
+
+      - name: Csomag és aláírás
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          OUT="dist/release/$VERSION"
+          NAME="Jarvis_${VERSION}_server-linux-x86_64.gz"
+          mkdir -p "$OUT"
+          strip target/release/jarvis-rs
+          gzip -9 -n -c target/release/jarvis-rs > "$OUT/$NAME"
+          cargo tauri signer sign "$OUT/$NAME" > /dev/null
+          [ -f "$OUT/$NAME.sig" ] || { echo "Hiányzik az aláírás." >&2; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: dist/release/${{ env.VERSION }}/*
+          if-no-files-found: error
+
   flatpak:
     # A Flatpak-tároló: aláírt OSTree-tároló a nyilvános `jarvis-flatpak` repóban (GitHub Pages) – ez adja a Linuxos
     # önfrissítést (`flatpak update`). A tároló korábbi tartalmához hozzáfűz (a régi verziók/deltok megmaradnak, a
     # `--prune-depth` metszi), a repó története minden kiadásnál egyetlen commitra tömörül (a Pages mérete számít, nem a
     # történet). Titkok: FLATPAK_GPG_PRIVATE_KEY (+ _PASSPHRASE), FLATPAK_DEPLOY_KEY (írási deploy key a jarvis-flatpak-ra).
     needs: plan
+    if: ${{ !inputs.only_server }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -407,7 +476,7 @@ jobs:
           ls refs/heads/app/hu.jarvis.app/*/
 
   publish:
-    needs: [plan, windows, macos, android]
+    needs: [plan, windows, macos, android, server]
     # tagre automatikusan; kézi indításnál csak ha kérték; a kihagyott (már kint lévő) platform jobja nem akasztja meg
     # a megszakadt (pl. a macOS-futtató kapacitáshiánya miatt) és az elbukott job is megállítja; csak a kihagyott (már kint
     # lévő platform) nem
