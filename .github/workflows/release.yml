@@ -4,11 +4,13 @@
 # Leírás (a jarvis-rs repóban): docs/RELEASE.md "Felhős kiadás".
 #
 # Indítás: tag a jarvis-app repóban (v<verzió>), vagy kézzel (Actions → release → Run workflow; alapból nem publikál).
+# Csak szerver: `server-v<verzió>` tag (mindkét repóban). Külön kiadás lesz belőle, ami nem „latest”, így az appok
+# frissítéskeresője nem látja; a szerver frissítője igen.
 name: release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "server-v*"]
   workflow_dispatch:
     inputs:
       source_ref:
@@ -56,6 +58,10 @@ jobs:
         run: |
           set -euo pipefail
           for k in windows macos android server; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
+          if [[ "$SOURCE_REF" == server-v* ]]; then
+            for k in windows macos android; do echo "$k=false" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.only_server }}" = "true" ]; then
             for k in windows macos android; do echo "$k=false" >> "$GITHUB_OUTPUT"; done
           fi
@@ -323,7 +329,8 @@ jobs:
         run: |
           VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          if [ "${{ github.event_name }}" = "push" ] && [ "v$VERSION" != "${{ github.ref_name }}" ]; then
+          REF="${{ github.ref_name }}"
+          if [ "${{ github.event_name }}" = "push" ] && [ "v$VERSION" != "${REF#server-}" ]; then
             echo "A tag (${{ github.ref_name }}) nem egyezik a Cargo.toml verziójával (v$VERSION)." >&2
             exit 1
           fi
@@ -362,7 +369,7 @@ jobs:
     # `--prune-depth` metszi), a repó története minden kiadásnál egyetlen commitra tömörül (a Pages mérete számít, nem a
     # történet). Titkok: FLATPAK_GPG_PRIVATE_KEY (+ _PASSPHRASE), FLATPAK_DEPLOY_KEY (írási deploy key a jarvis-flatpak-ra).
     needs: plan
-    if: ${{ !inputs.only_server }}
+    if: ${{ !inputs.only_server && !startsWith(github.ref_name, 'server-v') && !startsWith(inputs.source_ref, 'server-v') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -506,6 +513,13 @@ jobs:
           mkdir -p out
           if ! ls parts/*/* >/dev/null 2>&1; then echo "Nincs új csomag: minden platform már kint van."; exit 0; fi
           cp parts/*/* out/
+          if [[ "$SOURCE_REF" == server-v* ]]; then
+            NOTES="$(git for-each-ref --format='%(contents)' "refs/tags/$SOURCE_REF" | sed '/^-----BEGIN PGP/,$d')"
+            [ -n "$NOTES" ] || NOTES="Jarvis szerver $VERSION"
+            gh release create "$SOURCE_REF" --repo "${{ github.repository }}" --latest=false \
+              --title "Jarvis szerver $VERSION" --notes "$NOTES" out/Jarvis_*
+            exit 0
+          fi
           # a jegyzet a jarvis-rs tag üzenete (git tag -a vX.Y.Z -m "…"); a könnyűsúlyú tagnél a commit üzenete
           NOTES="$(git for-each-ref --format='%(contents)' "refs/tags/v$VERSION" | sed '/^-----BEGIN PGP/,$d')"
           [ -n "$NOTES" ] || NOTES="Jarvis $VERSION"
