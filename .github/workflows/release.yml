@@ -486,10 +486,9 @@ jobs:
           ls refs/heads/app/hu.jarvis.app/*/
 
   publish:
-    needs: [plan, windows, macos, android, server]
-    # tagre automatikusan; kézi indításnál csak ha kérték; a kihagyott (már kint lévő) platform jobja nem akasztja meg
-    # a megszakadt (pl. a macOS-futtató kapacitáshiánya miatt) és az elbukott job is megállítja; csak a kihagyott (már kint
-    # lévő platform) nem
+    needs: [plan, windows, android, server]
+    # tagre automatikusan; kézi indításnál csak ha kérték. A macOS-re nem vár (arra a GitHub sokáig nem ad gépet): az a
+    # `publish_macos` jobban kerül utólag a kiadásba. A többi megszakadt vagy elbukott job itt is megállítja.
     if: ${{ always() && !inputs.only_flatpak && (github.event_name == 'push' || inputs.publish) && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     steps:
@@ -507,38 +506,29 @@ jobs:
       - name: latest.json és a kiadás
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')"
-          mkdir -p out
-          if ! ls parts/*/* >/dev/null 2>&1; then echo "Nincs új csomag: minden platform már kint van."; exit 0; fi
-          cp parts/*/* out/
-          if [[ "$SOURCE_REF" == server-v* ]]; then
-            NOTES="$(git for-each-ref --format='%(contents)' "refs/tags/$SOURCE_REF" | sed '/^-----BEGIN PGP/,$d')"
-            [ -n "$NOTES" ] || NOTES="Jarvis szerver $VERSION"
-            gh release create "$SOURCE_REF" --repo "${{ github.repository }}" --latest=false \
-              --title "Jarvis szerver $VERSION" --notes "$NOTES" out/Jarvis_*
-            exit 0
-          fi
-          # a jegyzet a jarvis-rs tag üzenete (git tag -a vX.Y.Z -m "…"); a könnyűsúlyú tagnél a commit üzenete
-          NOTES="$(git for-each-ref --format='%(contents)' "refs/tags/v$VERSION" | sed '/^-----BEGIN PGP/,$d')"
-          [ -n "$NOTES" ] || NOTES="Jarvis $VERSION"
-          if gh release view "v$VERSION" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            # már van kiadás: a benne lévő platformok bejegyzése megmarad (új részlet nélkül), az újak hozzáadódnak
-            gh release download "v$VERSION" --repo "${{ github.repository }}" -p latest.json -D old --clobber 2>/dev/null || true
-            python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          old = Path("old/latest.json")
-          if old.exists():
-              for platform, e in json.loads(old.read_text()).get("platforms", {}).items():
-                  part = Path(f"out/part-{platform}.json")
-                  if not part.exists():
-                      part.write_text(json.dumps({platform: {"signature": e["signature"], "name": e["url"].rsplit("/", 1)[1]}}))
-          PY
-            python3 tools/release_manifest.py merge out "$VERSION" "${{ github.repository }}" "$NOTES"
-            gh release upload "v$VERSION" --repo "${{ github.repository }}" --clobber $(ls out/Jarvis_* out/latest.json)
-          else
-            python3 tools/release_manifest.py merge out "$VERSION" "${{ github.repository }}" "$NOTES"
-            gh release create "v$VERSION" --repo "${{ github.repository }}" --title "Jarvis $VERSION" --notes "$NOTES" $(ls out/Jarvis_* out/latest.json)
-          fi
+          REPO: ${{ github.repository }}
+        run: bash scripts/publish-release.sh
+
+  publish_macos:
+    needs: [plan, macos, publish]
+    # a Mac-csomag utólag, amikor elkészült: a meglévő kiadás és a latest.json kiegészül vele
+    if: ${{ always() && needs.macos.result == 'success' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: parts/macos
+
+      - name: latest.json és a kiadás
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash scripts/publish-release.sh
